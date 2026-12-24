@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>MiniUSB</title>
+<style>
+html,body { margin:0; height:100%; background:#000; color:#fafafa; font:17px -apple-system,BlinkMacSystemFont,sans-serif; overflow:hidden; }
+#screen,#surface { display:block; position:absolute; width:100%; height:100%; object-fit:contain; pointer-events:none; }
+#notice { position:absolute; top:0; bottom:0; right:0; left:0; display:flex; flex-direction:column; align-items:center; justify-content:center; background:#171717; text-align:center; padding:22px; }
+#notice[hidden],button[hidden] {display:none}
+h1 { font-size:24px; margin:22px 0 8px; font-weight:600; }
+p { margin:0 0 26px; color:#c9c9c9; line-height:1.6; }
+button { font:inherit; font-weight:500; background:#f6f6f6; color:#161616; border:0; border-radius:10px; padding:0 24px; min-height:46px; cursor:pointer; }
+button:hover { background:#ddd; }
+button:focus { outline:3px solid #ec7669; outline-offset:4px; }
+button:active { background:#bbb; }
+::selection { background:#9f2929; color:#fff; }
+</style>
+</head>
+<body data-state="connecting">
+<img id="screen" alt="">
+<canvas id="surface" style="display:none" aria-label="Mac 副屏"></canvas>
+<main id="notice">
+<svg aria-hidden="true" viewBox="0 0 112 50" width="112" height="50" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
+<rect x="2" y="3" width="58" height="36" rx="4"/><path d="M31 40v6m-10 1h20"/>
+<path d="M61 28h18" stroke="#e66151"/><rect x="80" y="9" width="30" height="39" rx="4"/><path d="M92 43h6"/>
+</svg>
+<h1 id="headline" role="status">正在连接 Mac</h1>
+<p id="help">请保持数据线连接</p>
+<button type="button" id="retry" hidden>立即重连</button>
+</main>
+<script>
+(function () {
+    'use strict';
+    var image = document.getElementById('screen'), notice = document.getElementById('notice');
+    var button = document.getElementById('retry'), timer, current = '', lost = 0, ever = false;
+    var attempt = 0, started = 0, pending;
+    function show(state) {
+        if (document.body.getAttribute('data-state') === state) return;
+        document.body.setAttribute('data-state', state);
+        notice.hidden = state === 'live';
+        button.hidden = state !== 'offline';
+        if (state === 'offline') {
+            document.getElementById('headline').textContent = '正在自动重连';
+            document.getElementById('help').textContent = '请检查数据线。若 Mac 上的地址有变化，请打开新地址。';
+        }
+    }
+    function schedule(action, ms) {
+        clearTimeout(timer);
+        timer = setTimeout(action, ms);
+    }
+    function reset() {
+        current = '';
+        clearTimeout(timer);
+        if (pending) { pending.abort(); pending = null; }
+        image.removeAttribute('src');
+    }
+    function begin() {
+        reset();
+        if (document.hidden) return;
+        lost = 0;
+        started = Date.now();
+        current = started + '-' + (++attempt) + '-' + Math.floor(Math.random() * 1000000);
+        image.src = '/stream?id=' + current;
+        schedule(check, 450);
+    }
+    function check() {
+        var token = current, xhr = new XMLHttpRequest(), done = false;
+        pending = xhr;
+        function finish() {
+            if (done || !token || current !== token) return;
+            done = true;
+            pending = null;
+            var ok = xhr.status === 200, elapsed = Date.now() - started;
+            if (ok && xhr.responseText === 'live' && image.naturalWidth > 0) {
+                lost = 0; ever = true;
+                show('live');
+                schedule(check, 1500);
+                return;
+            }
+            lost++;
+            if (!ok || elapsed > 3500) show('offline');
+            // Give vfb time to prepare its first mode while the server responds.
+            if ((!ok && lost >= 2) || (ok && lost >= 2 && elapsed > (ever ? 2400 : 8500))) {
+                reset();
+                schedule(begin, ok ? 250 : 950);
+            } else {
+                schedule(check, 800);
+            }
+        }
+        xhr.open('GET', '/health?id=' + token + '&t=' + Date.now(), true);
+        xhr.timeout = 1800;
+        xhr.onload = xhr.onerror = xhr.ontimeout = finish;
+        xhr.send(null);
+    }
+    var classic = location.pathname === '/classic' || !window.WebSocket || !window.requestAnimationFrame;
+    var diagnostic = location.pathname === '/fps', diagnosticStart = Date.now();
+    var surface = document.getElementById('surface'), context = surface.getContext('2d', {alpha:false});
+    var socket = null, stopped = false, failures = 0, call = 0, probe = 0, wake = 0;
+    var images = [], ready = null, inFlight = false, lastArrival = 0, lastPaint = 0;
+    var depth = 3, compact = 0, paintedID = -1, confirm = false, lastStats = 0, cells;
+    function resetStats() {
+        cells = [0,0,0,0,0,0,0,0,0];
+        lastStats = performance.now();
+    }
+    function sendReport() {
+        var now = performance.now();
+        if (now - lastStats < 900 || !current || inFlight || !socket || document.hidden) return;
+        cells[0] = Math.round(now - lastStats);
+        var packet = cells.concat([depth,compact,diagnostic ? 1 : 0]);
+        resetStats();
+        var tag = current, req = new XMLHttpRequest();
+        inFlight = true;
+        req.onloadend = function () {
+            if (current !== tag) return;
+            inFlight = false;
+            if (!diagnostic || req.status !== 200) return;
+            var mode = req.responseText;
+            if (mode === 'done' || Date.now() - diagnosticStart > 900000) {
+                diagnostic = false;
+                if (history.replaceState) history.replaceState(null, '', '/');
+            }
+            depth = mode === 'serial' ? 1 : (mode === 'double' ? 2 : 3);
+            compact = mode === 'small' ? 1 : 0;
+        };
+        req.open('GET', '/sample?id=' + tag + '&v=' + packet.join(',') + '&t=' + Date.now(),true);
+        req.timeout = 1600;
+        req.send(null);
+    }
+    function ack() { if (socket && socket.readyState === 1) socket.send(String(depth)); }
+    function dispose(item) {
+        item.pic.onload = item.pic.onerror = null;
+        URL.revokeObjectURL(item.url);
+        var index = images.indexOf(item);
+        if (index >= 0) images.splice(index,1);
+    }
+    function discard(item) { cells[5]++; dispose(item); ack(); }
+    function paint() {
+        call = 0;
+        if (!current || !socket || document.hidden) return;
+        cells[1]++;
+        // Count a unique canvas update only after the next animation callback.
+        if (confirm) { cells[4]++; confirm = false; }
+        if (ready) {
+            var item = ready, pic = item.pic;
+            ready = null;
+            var start = performance.now();
+            if (surface.width !== pic.naturalWidth || surface.height !== pic.naturalHeight) {
+                surface.width = pic.naturalWidth; surface.height = pic.naturalHeight;
+            }
+            try {
+                context.drawImage(pic,0,0);
+            } catch (e) { reconnect(true); return; }
+            cells[7] += Math.round(1000 * (performance.now() - start));
+            cells[8] += Math.round(1000 * (start - item.arrival));
+            paintedID = item.id; confirm = true; lastPaint = Date.now();
+            failures = 0; ever = true;
+            surface.style.display = 'block';
+            show('live');
+            dispose(item); ack();
+        }
+        if (ready || confirm || diagnostic) call = requestAnimationFrame(paint);
+    }
+    function receive(event) {
+        if (this !== socket || !current) return;
+        lastArrival = Date.now();
+        var data = event.data;
+        if (!data.byteLength) { ack(); return; }
+        if (data.byteLength < 5 || images.length > 4) { reconnect(true); return; }
+        cells[2]++;
+        var id = new DataView(data).getUint32(0,false);
+        var url = URL.createObjectURL(new Blob([new Uint8Array(data,4)],{type:'image/jpeg'}));
+        var item = {pic:new Image(),id:id,url:url,arrival:performance.now()};
+        images.push(item);
+        item.pic.onload = function () {
+            cells[3]++;
+            cells[6] += Math.round(1000 * (performance.now()-item.arrival));
+            if (item.id <= paintedID || (ready && item.id < ready.id)) { discard(item); return; }
+            if (ready) discard(ready);
+            ready = item;
+            if (!call) call = requestAnimationFrame(paint);
+        };
+        item.pic.onerror = function () { reconnect(true); };
+        item.pic.src = url;
+    }
+    function closeStream() {
+        clearTimeout(wake); clearInterval(probe);
+        if (call) cancelAnimationFrame(call);
+        call = 0; current = ''; inFlight = false;
+        if (socket) {
+            socket.onclose = socket.onerror = socket.onmessage = null;
+            socket.close(); socket = null;
+        }
+        while (images.length) dispose(images[0]);
+        ready = null; confirm = false; paintedID = -1;
+        reset();
+    }
+    function reconnect(broken) {
+        if (broken || (!lastPaint && ++failures >= 2)) classic = true;
+        closeStream(); show('offline');
+        if (!document.hidden && !stopped) wake = setTimeout(connect, 700);
+    }
+    function connect() {
+        closeStream();
+        if (document.hidden || stopped) return;
+        if (classic) {
+            image.style.display = 'block'; surface.style.display = 'none';
+            begin(); return;
+        }
+        image.style.display = 'none';
+        current = Date.now() + '-' + (++attempt) + '-' + Math.floor(Math.random()*1000000);
+        lastPaint = 0; lastArrival = Date.now(); resetStats();
+        try {
+            socket = new WebSocket('ws://' + location.host + '/frames?id=' + current);
+            socket.binaryType = 'arraybuffer';
+            socket.onmessage = receive;
+            socket.onclose = function () { reconnect(false); };
+            socket.onerror = function () { reconnect(false); };
+        } catch (e) { reconnect(true); return; }
+        if (diagnostic) call = requestAnimationFrame(paint);
+        probe = setInterval(function () {
+            if (Date.now()-lastArrival > (lastPaint ? 4200 : 13000) ||
+                (images.length && performance.now() - images[0].arrival > 3000)) {
+                reconnect(false); return;
+            }
+            if (lastPaint) sendReport();
+        },1000);
+    }
+    button.onclick = connect;
+    window.addEventListener('online', function () { if (!current || !notice.hidden) connect(); });
+    window.addEventListener('pagehide', function () { stopped = true; closeStream(); });
+    window.addEventListener('pageshow', function () { stopped = false; if (!current) connect(); });
+    document.addEventListener('visibilitychange', function () { if (document.hidden) closeStream(); else connect(); });
+    connect();
+}());
+</script>
+</body>
+</html>

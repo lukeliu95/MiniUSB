@@ -1,0 +1,12 @@
+build/
+dist/
+.DS_Store
+.impeccable/review/
+__pycache__/
+.venv/
+*.xcuserstate
+*.csv
+*.log
+*.zip
+*.app/
+.env*

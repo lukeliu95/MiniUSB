@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>com.lukeliu.MiniUSB</string>
+    <key>CFBundleName</key><string>MiniUSB</string>
+    <key>CFBundleDisplayName</key><string>MiniUSB</string>
+    <key>CFBundleExecutable</key><string>MiniUSB</string>
+    <key>CFBundleIconFile</key><string>MiniUSB.icns</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleShortVersionString</key><string>0.2.0</string>
+    <key>CFBundleVersion</key><string>3</string>
+    <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+    <key>LSUIElement</key><true/>
+    <key>LSMultipleInstancesProhibited</key><true/>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSScreenCaptureUsageDescription</key><string>仅采集本工具新建的独立副屏，通过数据线发送到 iPad。</string>
+    <key>NSLocalNetworkUsageDescription</key><string>通过 iPad 数据线上的专用网络连接提供副屏画面。</string>
+</dict>
+</plist>
